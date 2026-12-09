@@ -78,6 +78,9 @@ class ActionsTest {
     @Test fun `facts and unknowns`() {
         assertEquals("fact:time", route("what time is it?")!!.text)
         assertEquals("fact:weather", route("how's the weather")!!.text)
+        assertEquals("fact:pi", route("how's the raspberry pi doing?")!!.text)
+        assertEquals("fact:pi", route("pi status")!!.text)
+        assertEquals("fact:battery", route("battery")!!.text)
         assertNull(route("explain quantum entanglement"))
     }
 

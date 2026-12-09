@@ -22,6 +22,7 @@ your desk; swipe for clocks, widgets, photos, music and a voice assistant.
 | **Assistant** | Touch-to-talk (or type), offline commands (timers, reminders, music, pages, night mode, devices, weather/time), spoken answers, optional Cloud AI via your Cloudflare Worker, optional on-device "Hey NØVA" wake word |
 | **Music** | Controls Spotify or any player (notification access), album art, progress, Bluetooth routing, Spotify Connect → Fire TV / speakers (Spotify developer app + Premium) |
 | **Smart home** | "Turn on desk lamp" → your ESP32 / Raspberry Pi over HTTPS (LAN HTTP) with a token; always asks first |
+| **PiDeck link** | Shows the phone's status (battery, Wi-Fi, music, weather, next event, timers, reminders, and optionally notifications) on your Raspberry Pi's [PiDeck](https://github.com/kushagra486/raspberrypi-dashboard-server) launcher every minute; ask "how's the Pi?" for its temperature, CPU, memory and disk. Settings → PiDeck. |
 | **Care for old hardware** | Canvas-only rendering, adaptive frame rate, everything paused in background, heat safeguard, keep-awake options, charging-aware StandBy |
 
 ## Install

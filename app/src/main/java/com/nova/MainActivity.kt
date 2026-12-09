@@ -175,6 +175,7 @@ class MainActivity : Activity(), SettingsHost {
         CalendarSource.refresh(this)
         if (!settings.isShown) host.resumeCurrent()
         if (Prefs.wakeWordEnabled) WakeWord.start(this)
+        com.nova.home.PiDeckLink.start()
         window.decorView.removeCallbacks(idleCheck); window.decorView.post(idleCheck)
         applyWindow()
     }
@@ -182,6 +183,7 @@ class MainActivity : Activity(), SettingsHost {
     override fun onPause() {
         host.pauseAll()
         status.stop(); night.stop()
+        com.nova.home.PiDeckLink.stop()
         Prefs.removeListener(prefsListener)
         DataHub.removeListener(dataListener)
         window.decorView.removeCallbacks(idleCheck)
@@ -433,6 +435,7 @@ class MainActivity : Activity(), SettingsHost {
         "calendar" -> DataHub.events.firstOrNull { it.end > System.currentTimeMillis() }?.let {
             "Next: ${it.title} at ${android.text.format.DateFormat.format(if (Clock.is24(this)) "HH:mm" else "h:mm a", it.start)}."
         } ?: DataHub.calendarStatus.ifBlank { "Nothing else on your calendar." }
+        "pi" -> com.nova.home.PiDeckLink.describePi()
         else -> ""
     }
 

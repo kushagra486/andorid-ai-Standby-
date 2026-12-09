@@ -184,6 +184,7 @@ object IntentRouter {
             t.contains("what time") || t == "time" -> Reply(facts("time"))
             t.contains("what day") || t.contains("date today") || t.contains("what's the date") || t.contains("whats the date") -> Reply(facts("date"))
             t.contains("weather") || t.contains("temperature") || t.contains("raining") -> Reply(facts("weather"))
+            Regex("""\b(raspberry pi|pideck|the pi|my pi|pi status)\b""").containsMatchIn(t) -> Reply(facts("pi"))
             t.contains("battery") -> Reply(facts("battery"))
             t.contains("next event") || t.contains("my calendar") || t.contains("next meeting") -> Reply(facts("calendar"))
             t == "hello" || t == "hi" || t.startsWith("hey nova") || t == "nova" -> Reply("Hi! What can I do?")

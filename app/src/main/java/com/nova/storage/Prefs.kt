@@ -99,6 +99,13 @@ object Prefs {
     // ---- Smart home ----------------------------------------------------------------------
     var smartDevices by string("smartDevices", "[]")
 
+    // ---- PiDeck (Raspberry Pi launcher) ------------------------------------------------
+    var pideckEnabled by bool("pideckEnabled", false)
+    var pideckUrl by string("pideckUrl", "")
+    var pideckKey by string("pideckKey", "")
+    var pideckName by string("pideckName", "")
+    var pideckShareNotifications by bool("pideckNotifs", false)
+
     // ---- Diagnostics ---------------------------------------------------------------------
     var lastCrash by string("lastCrash", "")
 
