@@ -27,6 +27,17 @@ Status legend: ✅ built & unit/screenshot-tested · 📱 needs on-device verifi
 
 Every stage ships as a GitHub Release with its APK (`NOVA-v<version>.apk`).
 
+## v2.0 — Work desk, calls and AI router (done)
+
+- Work desk family: Pi live status, quick settings (RAM boost, storage clean-up with preview, crash log,
+  live data, AI mode, routing), call buttons, focus timer.
+- Calls: "Hey NØVA" / "Hey JARVIS" wake words, continuous listening until "bye", JARVIS approvals as
+  confirmations. The small Vosk model has no "jarvis", so "jar vis" / "travis" stand in for it.
+- AI router: Worker routes each question by task across Groq, OpenRouter, NVIDIA NIM, Workers AI and
+  Gemini; the app shows the plan, the model that answered, skipped providers and timings, merged with
+  JARVIS's own router log from the Pi.
+- To check on the phone: wake-word false triggers for "jarvis", call battery use, Desk polling every 5 s.
+
 ## Acceptance gates that only the physical phone can close
 
 A (installs on ZC520TL), B (pet visual/touch), 30-minute idle/no-crash, battery & heat,

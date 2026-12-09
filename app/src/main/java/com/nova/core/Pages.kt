@@ -3,6 +3,7 @@ package com.nova.core
 import android.view.View
 import com.nova.clock.ClockFace
 import com.nova.clock.ClockFaceView
+import com.nova.desk.DeskView
 import com.nova.music.MusicView
 import com.nova.pet.PetView
 import com.nova.photos.PhotoFrameView
@@ -97,6 +98,19 @@ class MusicPage(val music: MusicView) : FamilyPage {
     override fun variationLabel(i: Int) = if (i == 0) "Now playing" else "Dancing NØVA"
     override fun onShow() = music.resume()
     override fun onHide() = music.pause()
+}
+
+/** Work desk: Pi live status + quick settings (0) and the AI Router trace (1). */
+class DeskPage(val desk: DeskView) : FamilyPage {
+    override val family = Family.DESK
+    override val view: View get() = desk
+    override val variationCount = 2
+    override var variation: Int
+        get() = desk.variation
+        set(value) { desk.variation = value }
+    override fun variationLabel(i: Int) = if (i == 0) "Work desk" else "AI Router"
+    override fun onShow() = desk.resume()
+    override fun onHide() = desk.pause()
 }
 
 class AssistantPage(val assistantView: AssistantView) : FamilyPage {

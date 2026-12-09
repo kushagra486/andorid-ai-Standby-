@@ -7,19 +7,35 @@ again on the phone against the same allowlist. Nothing in the APK or Git contain
 | Endpoint | Purpose |
 |---|---|
 | `GET /v1/health` | `{ok, version, provider}` — no secrets |
-| `POST /v1/chat` | `Authorization: Bearer <NOVA_ACCESS_TOKEN>`, body `{"text": "...", "context": {...}}` |
+| `GET /v1/models` | token required: each provider, its model, whether it has a key, what it is best at |
+| `POST /v1/route` | token required: how a question would be routed (task + provider order), without calling any model |
+| `POST /v1/chat` | `Authorization: Bearer <NOVA_ACCESS_TOKEN>`, body `{"text": "...", "context": {...}}` → `{reply, action, route}` |
 
-**Provider** — the first key found wins (or force one with the `AI_PROVIDER` var):
+**AI router.** Each question is sorted into a task, and the providers you have keys for are tried
+in the order best for that task. `route` in the reply names the task, the provider and model that
+answered, how long it took and any provider skipped (rate limit, bad key, error). The NØVA app
+shows this on its **AI Router** page.
+
+| Task | Example | Provider order |
+|---|---|---|
+| Phone command | "set a 5 minute timer" | Groq → Workers AI → NVIDIA → Gemini → OpenRouter |
+| Quick answer | "capital of Japan?" | Groq → Workers AI → Gemini → NVIDIA → OpenRouter |
+| Code | "fix this Kotlin bug" | NVIDIA NIM (coder model) → OpenRouter → Groq → Gemini → Workers AI |
+| Reasoning | "compare these two phones" | OpenRouter → NVIDIA → Gemini → Groq → Workers AI |
+| Writing | "draft an email…" | Gemini → OpenRouter → NVIDIA → Groq → Workers AI |
+| General | anything else | Groq → NVIDIA → Gemini → OpenRouter → Workers AI |
+
+Set `AI_PROVIDER` to always try one provider first.
 
 | Secret | Provider | Default model (change in `wrangler.jsonc` vars) | Free tier (check current limits) |
 |---|---|---|---|
 | `GROQ_API_KEY` | Groq — console.groq.com | `openai/gpt-oss-20b` → fallback `llama-3.1-8b-instant` | free, very fast, per-minute/day limits |
-| `OPENROUTER_API_KEY` | OpenRouter — openrouter.ai | `meta-llama/llama-3.3-70b-instruct:free` | `:free` models, low daily limit |
-| `NVIDIA_API_KEY` | NVIDIA NIM — build.nvidia.com | `meta/llama-3.3-70b-instruct` | free developer credits / rate limits |
+| `OPENROUTER_API_KEY` | OpenRouter — openrouter.ai | `meta-llama/llama-3.3-70b-instruct:free` → `openrouter/free` (`OPENROUTER_REASONING_MODEL` for reasoning) | `:free` models, low daily limit |
+| `NVIDIA_API_KEY` | NVIDIA NIM — build.nvidia.com | `meta/llama-3.3-70b-instruct`; code: `qwen/qwen2.5-coder-32b-instruct` (`NVIDIA_CODE_MODEL`) | free developer access, about 40 requests/minute |
 | `GEMINI_API_KEY` | Google Gemini | `gemini-2.5-flash` | free tier |
 | *(none)* | **Workers AI** (built in) | `@cf/meta/llama-3.1-8b-instruct` | free daily allowance, no key |
 
-Model names get retired or moved off free tiers over time. The Worker tries the configured model, then built-in fallbacks, and finally answers with Workers AI; errors include the provider status (`upstream_status`).
+Model names get retired or moved off free tiers over time. Within a provider the Worker tries the task's model, the configured model, then built-in fallbacks; then it moves to the next provider. Errors include the provider status (`upstream_status`) and the list of skipped providers.
 **Limits:** 20 requests/minute per installation (rate-limiting binding), 500 characters per request.
 **Privacy:** prompts and replies are never logged; only error status codes.
 

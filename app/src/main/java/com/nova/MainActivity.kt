@@ -27,6 +27,7 @@ import com.nova.core.AssistantPage
 import com.nova.core.Clock
 import com.nova.core.ClockPage
 import com.nova.core.DashboardPage
+import com.nova.core.DeskPage
 import com.nova.core.DataHub
 import com.nova.core.DualPage
 import com.nova.core.Family
@@ -154,7 +155,7 @@ class MainActivity : Activity(), SettingsHost {
         Alarms.load()
         Alarms.onFired = { msg -> runOnUiThread { pet.brain.react(Expression.SURPRISED, SystemClock.uptimeMillis()); pet.brain.error(msg, SystemClock.uptimeMillis()); host.show(Family.PET) } }
         MediaHub.onPlayingChanged = { playing -> runOnUiThread { onMusicPlaying(playing) } }
-        WakeWord.onWake = { runOnUiThread { touch(); host.show(Family.ASSISTANT); if (assistant.state != Assistant.State.LISTENING) assistant.listen() } }
+        WakeWord.onWake = { who -> runOnUiThread { touch(); host.show(Family.ASSISTANT); if (assistant.state != Assistant.State.LISTENING) assistant.call(who) } }
         Weather.loadCache()
 
         host.show(Family.PET)
@@ -229,6 +230,7 @@ class MainActivity : Activity(), SettingsHost {
             onChooseDestination = { chooseDestination() }
             onOpenPlayer = { openSpotifyApp() }
         })
+        Family.DESK -> DeskPage(com.nova.desk.DeskView(this, deskHost))
         Family.ASSISTANT -> AssistantPage(AssistantView(this, assistant).apply { onType = { typeToAssistant() }; assistantView = this })
     }
 
@@ -278,6 +280,7 @@ class MainActivity : Activity(), SettingsHost {
             QuickMenu.Item("clock", "◷", "Clocks"), QuickMenu.Item("dual", "◫", "Dual"),
             QuickMenu.Item("dashboard", "▦", "Dashboard"), QuickMenu.Item("photos", "▣", "Photos"),
             QuickMenu.Item("music", "♪", "Music"), QuickMenu.Item("talk", "●", "Talk"),
+            QuickMenu.Item("desk", "⌘", "Work desk"), QuickMenu.Item("jarvis", "☎", "Call JARVIS"),
             QuickMenu.Item("edit", "✎", "Edit layout"),
             QuickMenu.Item("night", "☾", "Night: " + Prefs.nightMode.label.substringBefore(' ')),
             QuickMenu.Item("sleep", "z", "Sleep"), QuickMenu.Item("pin", "📌", if (pinned) "Unpin" else "Pin screen"),
@@ -291,6 +294,8 @@ class MainActivity : Activity(), SettingsHost {
             "clock" -> host.show(Family.CLOCK); "dual" -> host.show(Family.DUAL); "dashboard" -> host.show(Family.DASHBOARD)
             "photos" -> host.show(Family.PHOTOS); "music" -> host.show(Family.MUSIC)
             "talk" -> { host.show(Family.ASSISTANT); assistant.listen() }
+            "desk" -> host.show(Family.DESK)
+            "jarvis" -> { host.show(Family.ASSISTANT); assistant.call(com.nova.ai.Callee.JARVIS) }
             "edit" -> { host.show(Family.DASHBOARD); (host.page(Family.DASHBOARD) as DashboardPage).grid.setEditing(true) }
             "night" -> Prefs.nightMode = when (Prefs.nightMode) { NightMode.AUTO -> NightMode.ON; NightMode.ON -> NightMode.OFF; NightMode.OFF -> NightMode.AUTO }
             "sleep" -> execute(Action(ActionType.PET_SLEEP))
@@ -331,6 +336,18 @@ class MainActivity : Activity(), SettingsHost {
     }
 
     // ---- Settings -----------------------------------------------------------------------
+    /** Dialogs and calls for the Work desk page. */
+    private val deskHost = object : com.nova.desk.DeskHost {
+        override fun info(title: String, message: String) { dialog().setTitle(title).setMessage(message).setPositiveButton("OK", null).show() }
+        override fun confirm(title: String, message: String, yes: String, onYes: () -> Unit) {
+            dialog().setTitle(title).setMessage(message).setPositiveButton(yes) { _, _ -> onYes() }.setNegativeButton("Cancel", null).show()
+        }
+        override fun call(who: com.nova.ai.Callee) { touch(); host.show(Family.ASSISTANT); assistant.call(who) }
+        override fun openPiSettings() {
+            openSettings(); settings.push(SettingsPages.pideck())
+        }
+    }
+
     private fun openSettings() {
         menu.hide(); controls.close()
         host.pauseAll()
@@ -570,9 +587,11 @@ class MainActivity : Activity(), SettingsHost {
             }
             intent.data = null
         }
-        if (intent?.getBooleanExtra("wake", false) == true) {
+        val wake = intent?.extras?.get("wake")
+        if (wake != null) {
             intent.removeExtra("wake")
-            window.decorView.post { host.show(Family.ASSISTANT); assistant.listen() }
+            val who = if (wake == com.nova.ai.Callee.JARVIS.name) com.nova.ai.Callee.JARVIS else com.nova.ai.Callee.NOVA
+            window.decorView.post { host.show(Family.ASSISTANT); assistant.call(who) }
         }
     }
 

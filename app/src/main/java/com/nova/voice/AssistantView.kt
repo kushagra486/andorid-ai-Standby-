@@ -29,12 +29,13 @@ class AssistantView(context: Context, private val assistant: Assistant) : View(c
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val mic = RectF(); private val typeBtn = RectF(); private val yesBtn = RectF(); private val noBtn = RectF()
+    private val callNova = RectF(); private val callJarvis = RectF()
     private var running = false
     private val tick = object : Runnable {
         override fun run() {
             if (!running) return
             invalidate()
-            postDelayed(this, if (assistant.state != Assistant.State.IDLE || Look.transitioning) 40L else 1_000L)
+            postDelayed(this, if (assistant.state != Assistant.State.IDLE || Look.transitioning) 40L else if (assistant.inCall) 500L else 1_000L)
         }
     }
 
@@ -112,10 +113,24 @@ class AssistantView(context: Context, private val assistant: Assistant) : View(c
 
         // Recent turns.
         for (turn in assistant.history) {
-            if (y > h * 0.9f) break
+            if (y > h * 0.76f) break
             y = block(c, "You: ${turn.you}", left, y, colW, h * 0.034f, ColorRole.TEXT_2, Theme.regular) + h * 0.005f
-            y = block(c, "NØVA: ${turn.nova}", left, y, colW, h * 0.034f, ColorRole.TEXT, Theme.regular) + h * 0.025f
+            y = block(c, "${turn.who}: ${turn.nova}", left, y, colW, h * 0.034f, ColorRole.TEXT, Theme.regular) + h * 0.025f
         }
+
+        // Who answers, and the call buttons (NØVA = cloud AI, JARVIS = the Raspberry Pi).
+        val call = assistant.inCall
+        tp.textAlign = Paint.Align.LEFT; tp.typeface = Theme.medium; tp.textSize = h * 0.032f; tp.color = Look.c(ColorRole.TEXT_2)
+        val who = assistant.callee.label
+        val line = if (call) {
+            val secs = (System.currentTimeMillis() - assistant.callStarted) / 1000
+            "📞 On a call with $who · ${secs / 60}:${"%02d".format(secs % 60)} · say “bye” to hang up"
+        } else "Talking to $who" + (com.nova.ai.AiRouter.current()?.let { " · ${it.source.label} → ${it.who()}" } ?: "")
+        c.drawText(line, left, h * 0.84f, tp)
+        val bw = colW * 0.47f; val top = h * 0.87f; val bh = h * 0.09f
+        callNova.set(left, top, left + bw, top + bh); callJarvis.set(left + colW * 0.5f, top, left + colW * 0.5f + bw, top + bh)
+        pill(c, callNova, if (call && assistant.callee == com.nova.ai.Callee.NOVA) "Hang up" else "📞 Call NØVA", call && assistant.callee == com.nova.ai.Callee.NOVA)
+        pill(c, callJarvis, if (call && assistant.callee == com.nova.ai.Callee.JARVIS) "Hang up" else "📞 Call JARVIS", call && assistant.callee == com.nova.ai.Callee.JARVIS)
     }
 
     private fun block(c: Canvas, s: String, x: Float, y: Float, w: Float, size: Float, role: ColorRole, face: android.graphics.Typeface): Float {
@@ -126,6 +141,15 @@ class AssistantView(context: Context, private val assistant: Assistant) : View(c
         val lines = min(layout.lineCount, 4)
         c.save(); c.translate(x, y); c.clipRect(0f, 0f, w, layout.getLineBottom(lines - 1).toFloat()); layout.draw(c); c.restore()
         return y + layout.getLineBottom(lines - 1)
+    }
+
+    private fun pill(c: Canvas, r: RectF, label: String, active: Boolean) {
+        p.color = Look.c(if (active) ColorRole.WARNING else ColorRole.TILE)
+        c.drawRoundRect(r, r.height() / 2, r.height() / 2, p)
+        tp.textAlign = Paint.Align.CENTER; tp.typeface = Theme.medium; tp.textSize = r.height() * 0.38f
+        tp.color = if (active) Theme.onColor(Look.c(ColorRole.WARNING)) else Look.c(ColorRole.ACCENT)
+        c.drawText(label, r.centerX(), r.centerY() + r.height() * 0.13f, tp)
+        tp.textAlign = Paint.Align.LEFT
     }
 
     private fun drawMicGlyph(c: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
@@ -144,12 +168,17 @@ class AssistantView(context: Context, private val assistant: Assistant) : View(c
                 yesBtn.contains(e.x, e.y) -> assistant.confirm(true)
                 noBtn.contains(e.x, e.y) -> assistant.confirm(false)
                 typeBtn.contains(e.x, e.y) -> onType?.invoke()
+                callNova.contains(e.x, e.y) -> toggleCall(com.nova.ai.Callee.NOVA)
+                callJarvis.contains(e.x, e.y) -> toggleCall(com.nova.ai.Callee.JARVIS)
                 mic.contains(e.x, e.y) -> assistant.listen()
                 else -> return false
             }
             poke(); return true
         }
     })
+
+    private fun toggleCall(c: com.nova.ai.Callee) =
+        if (assistant.inCall && assistant.callee == c) assistant.hangUp() else assistant.call(c)
 
     override fun onTouchEvent(event: MotionEvent) = gestures.onTouchEvent(event)
 }

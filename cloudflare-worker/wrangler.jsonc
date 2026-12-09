@@ -18,14 +18,17 @@
   ],
 
   "vars": {
-    // Optional: force one of groq | openrouter | nvidia | gemini | workers-ai (otherwise first key found wins).
+    // Optional: always try one of groq | openrouter | nvidia | gemini | workers-ai first.
+    // Otherwise each question goes to the provider best at its task (see README.md).
     "AI_PROVIDER": "",
     "GROQ_MODEL": "openai/gpt-oss-20b",
     "OPENROUTER_MODEL": "meta-llama/llama-3.3-70b-instruct:free",
     "NVIDIA_MODEL": "meta/llama-3.3-70b-instruct",
+    "NVIDIA_CODE_MODEL": "qwen/qwen2.5-coder-32b-instruct",
+    "OPENROUTER_REASONING_MODEL": "",
     "GEMINI_MODEL": "gemini-2.5-flash",
     "WORKERS_AI_MODEL": "@cf/meta/llama-3.1-8b-instruct"
   }
   // Secrets (never in Git):  npx wrangler secret put NOVA_ACCESS_TOKEN
-  //                          optional, any one of: GROQ_API_KEY, OPENROUTER_API_KEY, NVIDIA_API_KEY, GEMINI_API_KEY
+  //                          optional, any of: GROQ_API_KEY, OPENROUTER_API_KEY, NVIDIA_API_KEY, GEMINI_API_KEY
 }

@@ -1,6 +1,6 @@
 // Pure helpers shared by the Worker and its tests (no Cloudflare APIs here).
 
-export const VERSION = "1.0.0";
+export const VERSION = "2.0.0";
 
 /** Mirror of the Android allowlist (app/src/main/java/com/nova/actions/Actions.kt). */
 export const ACTIONS = {
@@ -92,3 +92,63 @@ You may propose ONE action from this allowlist when the user clearly asks for it
 ${Object.entries(ACTIONS).map(([t, a]) => `- ${t}(${Object.keys(a).join(", ")})`).join("\n")}
 Never invent other actions, never include links or code.
 Respond ONLY with JSON: {"reply": "<text>", "action": null | {"type": "<TYPE>", "args": {...}}}`;
+
+
+// ---------------------------------------------------------------- AI router
+
+/** Kinds of question; each has its own provider order. */
+export const TASKS = {
+  command: "Phone command",
+  quick: "Quick answer",
+  code: "Code",
+  reasoning: "Reasoning",
+  writing: "Writing",
+  general: "General",
+};
+
+export const PROVIDER_NAMES = {
+  groq: "Groq",
+  openrouter: "OpenRouter",
+  nvidia: "NVIDIA NIM",
+  gemini: "Google Gemini",
+  "workers-ai": "Cloudflare Workers AI",
+};
+
+/** Best first. Providers without a key are skipped; Workers AI is the built-in last resort. */
+export const PREFER = {
+  command: ["groq", "workers-ai", "nvidia", "gemini", "openrouter"],     // short JSON, fastest first
+  quick: ["groq", "workers-ai", "gemini", "nvidia", "openrouter"],
+  code: ["nvidia", "openrouter", "groq", "gemini", "workers-ai"],
+  reasoning: ["openrouter", "nvidia", "gemini", "groq", "workers-ai"],
+  writing: ["gemini", "openrouter", "nvidia", "groq", "workers-ai"],
+  general: ["groq", "nvidia", "gemini", "openrouter", "workers-ai"],
+};
+
+const RULES = [
+  ["command", /\b(timer|remind|alarm|play|pause|skip|next song|volume|brightness|night mode|turn (on|off)|lamp|light|spotify|show (the )?(clock|music|photos|dashboard))\b/],
+  ["code", /\b(code|script|python|javascript|kotlin|java|bash|function|regex|bug|compile|sql|json|api|debug|error message)\b/],
+  ["reasoning", /\b(why|explain|compare|analy[sz]e|pros and cons|plan|strategy|step by step|calculate|difference between|should i)\b/],
+  ["writing", /\b(write|draft|email|letter|poem|story|summari[sz]e|rewrite|translate|caption)\b/],
+];
+
+/** {task, why} for a question. Pure. */
+export function classifyTask(text) {
+  const t = String(text || "").toLowerCase();
+  for (const [task, re] of RULES) {
+    const m = t.match(re);
+    if (m) return { task, why: `mentions "${m[0]}"` };
+  }
+  if (t.split(/\s+/).filter(Boolean).length <= 8) return { task: "quick", why: "short question" };
+  return { task: "general", why: "no special topic" };
+}
+
+/**
+ * Provider order for this question. `usable(p)` says whether a provider has its key;
+ * `forced` (the AI_PROVIDER var) goes first when usable. Pure.
+ */
+export function planRoute(text, usable, forced) {
+  const { task, why } = classifyTask(text);
+  let order = PREFER[task].filter(usable);
+  if (forced && usable(forced)) order = [forced, ...order.filter((p) => p !== forced)];
+  return { task, task_label: TASKS[task], why, order };
+}

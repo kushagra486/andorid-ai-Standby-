@@ -301,6 +301,8 @@ object SettingsPages {
                 }
             }
             if (ready) toggle("Listen for “Hey NØVA”", Prefs.wakeWordEnabled) { Prefs.wakeWordEnabled = it; host.wakeWordChanged() }
+            toggle("“Hey JARVIS” calls the Raspberry Pi", Prefs.jarvisWake) { Prefs.jarvisWake = it; if (Prefs.wakeWordEnabled) host.wakeWordChanged() }
+            toggle("Keep listening during a call", Prefs.callAutoListen) { Prefs.callAutoListen = it }
             choice("Sensitivity", listOf(1, 2, 3), Prefs.wakeSensitivity, { listOf("", "Strict (fewer false triggers)", "Balanced", "Loose (catches more)")[it] }) { Prefs.wakeSensitivity = it }
         }
         section("Benchmark") {
@@ -406,6 +408,13 @@ object SettingsPages {
                 p.disk?.let { info("Disk", String.format("%.0f%% full", it)) }
             }
             action("Send now") { PiDeckLink.send { r -> screen.confirm("PiDeck", r.fold({ "Sent. ${PiDeckLink.describePi()}" }, { it.message ?: "Failed" }), "OK") {} } }
+        }
+        section("Work desk & JARVIS", footer = "The Work desk page shows the Pi's live status and crash log, and calls JARVIS from this phone's microphone. " +
+            "RAM boost, storage clean-up and AI mode also need “Let the phone control this Pi” in PiDeck → Phone on the Pi; " +
+            "JARVIS still asks before anything risky, and clean-up only offers trash and caches.") {
+            info("Desk", PiDeckLink.dashboard?.let { (if (it.control) "Control on · " else "Status only · ") + PiDeckLink.describeDashboard(it) }
+                ?: PiDeckLink.dashboardError.ifBlank { "Not checked yet" })
+            action("Check now") { PiDeckLink.status { r -> screen.confirm("PiDeck", r.fold({ PiDeckLink.describeDashboard(it).replaceFirstChar { c -> c.uppercase() } + "." }, { it.message ?: "Failed" }), "OK") {} } }
         }
     }
 

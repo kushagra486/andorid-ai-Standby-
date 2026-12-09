@@ -6,8 +6,9 @@ name: Deploy AI Worker
 #   NOVA_ACCESS_TOKEN      — any long random string; type the same value into NØVA → Settings → Cloud AI
 # Optional:
 #   CLOUDFLARE_ACCOUNT_ID  — only if the token can see more than one account
-#   GROQ_API_KEY / OPENROUTER_API_KEY / NVIDIA_API_KEY / GEMINI_API_KEY — use that provider
-#   instead of the free Workers AI model (first one found wins; see cloudflare-worker/README.md)
+#   GROQ_API_KEY / OPENROUTER_API_KEY / NVIDIA_API_KEY / GEMINI_API_KEY — extra providers; each
+#   question goes to the one best at its task, with the free Workers AI model as the last resort
+#   (see cloudflare-worker/README.md)
 # Runs on demand (Actions → Deploy AI Worker → Run workflow) and when the Worker changes on main.
 
 on:

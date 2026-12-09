@@ -18,7 +18,7 @@ import kotlin.math.abs
 /** The StandBy layout families (spec v1.1 §14.3), in swipe order. */
 enum class Family(val label: String) {
     PET("Pixel Pet"), CLOCK("Clocks"), DUAL("Dual widget"), DASHBOARD("Dashboard"),
-    PHOTOS("Photo frame"), MUSIC("Music"), ASSISTANT("Assistant");
+    PHOTOS("Photo frame"), MUSIC("Music"), ASSISTANT("Assistant"), DESK("Work desk");
 
     companion object {
         fun byName(n: String) = entries.firstOrNull { it.name == n } ?: PET
