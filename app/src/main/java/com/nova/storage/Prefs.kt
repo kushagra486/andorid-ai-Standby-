@@ -106,6 +106,7 @@ object Prefs {
     var pideckName by string("pideckName", "")
     var pideckShareNotifications by bool("pideckNotifs", false)
     var jarvisWake by bool("jarvisWake", true)            // "Hey JARVIS" calls the Pi (needs PiDeck)
+    var pideckMic by bool("pideckMic", false)             // this phone is the Pi's microphone (voice/MicStream.kt)
     var deskLive by bool("deskLive", true)                // Desk refreshes the Pi every 5 s while on screen
     var callAutoListen by bool("callAutoListen", true)    // in a call, listen again after each answer
 

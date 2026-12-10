@@ -18,6 +18,7 @@ import com.nova.core.DataHub
 import com.nova.home.PiDeckLink
 import com.nova.integrations.Alarms
 import com.nova.storage.Prefs
+import com.nova.voice.MicStream
 import com.nova.ui.ColorRole
 import com.nova.ui.Look
 import com.nova.ui.Theme
@@ -143,7 +144,7 @@ class DeskView(context: Context, private val host: DeskHost) : View(context) {
         // Quick settings.
         val locked = d != null && !d.control
         val gx = w * 0.45f; val gw = w - gx - pad; val gh = h * 0.7f
-        val tw = (gw - pad * 2) / 3; val th = (gh - pad) / 2
+        val tw = (gw - pad * 2) / 3; val th = (gh - pad * 2) / 3
         val crash = (d?.crashCount ?: 0) + if (Prefs.lastCrash.isNotBlank()) 1 else 0
         val defs = listOf(
             Triple("ram", "⚡ RAM boost", d?.availableMb?.let { "$it MB free" } ?: "Free the AI model's memory"),
@@ -152,19 +153,20 @@ class DeskView(context: Context, private val host: DeskHost) : View(context) {
             Triple("crash", "🩺 Crash log", if (crash == 0) "All healthy" else "$crash issue${if (crash == 1) "" else "s"}" + (d?.logErrors?.takeIf { it > 0 }?.let { " · $it log errors" } ?: "")),
             Triple("mode", "🧠 AI mode", d?.aiMode?.takeIf { it.isNotBlank() }?.let { modeLabel(it) } ?: "auto · cloud · local"),
             Triple("routing", "🧭 Routing", d?.routing?.let { if (it == "chain") "Fixed order" else "By task" } ?: "By task or fixed order"),
+            Triple("pimic", "🎙 Pi mic", if (Prefs.pideckMic) MicStream.describe() else "Off · tap to use this phone"),
         )
         defs.forEachIndexed { i, (id, title, detail) ->
             val col = i % 3; val row = i / 3
             val r = RectF(gx + col * (tw + pad), pad + row * (th + pad), gx + col * (tw + pad) + tw, pad + row * (th + pad) + th)
             tiles[id] = r
             val piAction = id != "live"
-            val on = (id == "live" && Prefs.deskLive) || (id == "crash" && crash > 0)
+            val on = (id == "live" && Prefs.deskLive) || (id == "crash" && crash > 0) || (id == "pimic" && Prefs.pideckMic)
             card(c, r, if (id == "crash" && crash > 0) ColorRole.WARNING else if (on) ColorRole.ACCENT else null)
             text(c, title, r.left + pad * 0.7f, r.top + th * 0.4f, h * 0.036f, ColorRole.TEXT, Theme.medium, r.width() - pad * 1.4f)
             val det = when {
                 busy == id -> "Working…"
                 piAction && !PiDeckLink.configured -> "Link the Pi first"
-                piAction && locked && id != "crash" -> "🔒 Turn on phone control in PiDeck"
+                piAction && locked && id != "crash" && id != "pimic" -> "🔒 Turn on phone control in PiDeck"
                 else -> detail
             }
             text(c, det, r.left + pad * 0.7f, r.top + th * 0.68f, h * 0.028f, ColorRole.TEXT_2, Theme.regular, r.width() - pad * 1.4f)
@@ -296,6 +298,8 @@ class DeskView(context: Context, private val host: DeskHost) : View(context) {
             "focus" -> focus()
             "live" -> { Prefs.deskLive = !Prefs.deskLive; if (Prefs.deskLive) refresh() }
             "crash" -> host.info("Crash log", crashLog())
+            "pimic" -> if (!PiDeckLink.configured || context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) host.openPiSettings()
+                else { Prefs.pideckMic = !Prefs.pideckMic; MicStream.sync(context) }
             else -> piAction(id)
         }
         invalidate()

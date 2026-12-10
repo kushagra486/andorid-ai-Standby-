@@ -127,7 +127,7 @@ class MainActivity : Activity(), SettingsHost {
         speaker = Speaker(this)
         assistant = Assistant(this, voice, speaker, { pet.brain }, ::fact, ::execute).apply {
             onChange = { assistantView?.poke(); assistantView?.invalidate() }
-            onListeningChanged = { on -> WakeWord.pause(on); if (on) sound.play(SoundFx.Sound.LISTEN, SystemClock.uptimeMillis()) }
+            onListeningChanged = { on -> WakeWord.pause(on); com.nova.voice.MicStream.pause(on); if (on) sound.play(SoundFx.Sound.LISTEN, SystemClock.uptimeMillis()) }
             onNeedPermission = { requestPermission(android.Manifest.permission.RECORD_AUDIO) }
         }
 
@@ -175,8 +175,8 @@ class MainActivity : Activity(), SettingsHost {
         Weather.refresh()
         CalendarSource.refresh(this)
         if (!settings.isShown) host.resumeCurrent()
-        if (Prefs.wakeWordEnabled) WakeWord.start(this)
         com.nova.home.PiDeckLink.start()
+        com.nova.voice.MicStream.sync(this)
         window.decorView.removeCallbacks(idleCheck); window.decorView.post(idleCheck)
         applyWindow()
     }
@@ -344,7 +344,7 @@ class MainActivity : Activity(), SettingsHost {
         }
         override fun call(who: com.nova.ai.Callee) { touch(); host.show(Family.ASSISTANT); assistant.call(who) }
         override fun openPiSettings() {
-            openSettings(); settings.push(SettingsPages.pideck())
+            openSettings(); settings.push(SettingsPages.pideck(this@MainActivity))
         }
     }
 
@@ -613,7 +613,7 @@ class MainActivity : Activity(), SettingsHost {
         val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
         when (permissions.firstOrNull()) {
             android.Manifest.permission.READ_CALENDAR -> CalendarSource.refresh(this)
-            android.Manifest.permission.RECORD_AUDIO -> if (!granted) toast("Without the microphone, use “Type instead”")
+            android.Manifest.permission.RECORD_AUDIO -> if (!granted) toast("Without the microphone, use “Type instead”") else com.nova.voice.MicStream.sync(this)
             "android.permission.BLUETOOTH_CONNECT" -> status.refresh()
         }
         Prefs.notifyChanged()
@@ -642,7 +642,7 @@ class MainActivity : Activity(), SettingsHost {
         try { startActivity(Intent(Intent.ACTION_VIEW, Spotify.authUrl())) } catch (e: Exception) { toast("No browser available") }
     }
 
-    override fun wakeWordChanged() { if (Prefs.wakeWordEnabled) WakeWord.start(this) else WakeWord.stop(this) }
+    override fun wakeWordChanged() = com.nova.voice.MicStream.sync(this)
     override fun speakerStatus() = speaker.status
     override fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     override fun playTestSound() { sound.enabled = Prefs.soundOn; sound.volume = Prefs.volume.gain; sound.play(SoundFx.Sound.HAPPY, SystemClock.uptimeMillis(), force = true) }

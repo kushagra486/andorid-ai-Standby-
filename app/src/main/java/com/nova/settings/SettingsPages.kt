@@ -78,7 +78,7 @@ object SettingsPages {
             nav("Music & Spotify", if (Spotify.signedIn) "Signed in" else "") { music(host) }
             nav("Notifications & calendar") { access(host) }
             nav("Smart home", "${SmartHome.devices().size} devices") { smartHome() }
-            nav("PiDeck (Raspberry Pi)", if (PiDeckLink.configured) "On" else "Off") { pideck() }
+            nav("PiDeck (Raspberry Pi)", if (PiDeckLink.configured) "On" else "Off") { pideck(host) }
         }
         section("Pixel Pet") {
             choice("Animation", Intensity.entries.toList(), Prefs.intensity, { it.label }) { Prefs.intensity = it }
@@ -301,7 +301,7 @@ object SettingsPages {
                 }
             }
             if (ready) toggle("Listen for “Hey NØVA”", Prefs.wakeWordEnabled) { Prefs.wakeWordEnabled = it; host.wakeWordChanged() }
-            toggle("“Hey JARVIS” calls the Raspberry Pi", Prefs.jarvisWake) { Prefs.jarvisWake = it; if (Prefs.wakeWordEnabled) host.wakeWordChanged() }
+            toggle("“Hey JARVIS” asks the Pi, answered on this phone", Prefs.jarvisWake) { Prefs.jarvisWake = it; if (Prefs.wakeWordEnabled) host.wakeWordChanged() }
             toggle("Keep listening during a call", Prefs.callAutoListen) { Prefs.callAutoListen = it }
             choice("Sensitivity", listOf(1, 2, 3), Prefs.wakeSensitivity, { listOf("", "Strict (fewer false triggers)", "Balanced", "Loose (catches more)")[it] }) { Prefs.wakeSensitivity = it }
         }
@@ -383,7 +383,7 @@ object SettingsPages {
     }
 
     // ---- PiDeck --------------------------------------------------------------------------
-    fun pideck(): SettingsPage = SettingsPage("PiDeck") {
+    fun pideck(host: SettingsHost): SettingsPage = SettingsPage("PiDeck") {
         val urlProblem = Prefs.pideckUrl.takeIf { it.isNotBlank() }?.let { SmartHome.checkUrl(it) }
         section(footer = "Shows this phone's status on your Raspberry Pi's PiDeck launcher, once a minute while NØVA is on screen. " +
             "On the Pi open Phone, turn on “Accept updates from my phone”, then copy the address and key here. " +
@@ -415,6 +415,17 @@ object SettingsPages {
             info("Desk", PiDeckLink.dashboard?.let { (if (it.control) "Control on · " else "Status only · ") + PiDeckLink.describeDashboard(it) }
                 ?: PiDeckLink.dashboardError.ifBlank { "Not checked yet" })
             action("Check now") { PiDeckLink.status { r -> screen.confirm("PiDeck", r.fold({ PiDeckLink.describeDashboard(it).replaceFirstChar { c -> c.uppercase() } + "." }, { it.message ?: "Failed" }), "OK") {} } }
+        }
+        section("Pi microphone", footer = "Makes this phone the Raspberry Pi's default microphone: JARVIS on the Pi, and every app there, hears you through the phone. " +
+            "Audio goes only to your Pi on the home network, while a notification shows the microphone is in use. " +
+            "On the Pi also turn on “Use my phone as this Pi's microphone” in PiDeck → Phone. " +
+            "Say “Hey NØVA” for this phone's assistant, “Hey JARVIS” to ask the Pi and hear the answer here, and “Hey Friday” to have the Pi answer on its own speakers.") {
+            toggle("Be the Pi's microphone", Prefs.pideckMic) { on ->
+                Prefs.pideckMic = on
+                if (on && !host.hasPermission(Manifest.permission.RECORD_AUDIO)) host.requestPermission(Manifest.permission.RECORD_AUDIO)
+                host.wakeWordChanged()
+            }
+            info("Status", if (Prefs.pideckMic && !PiDeckLink.configured) "Set the address and key above first" else com.nova.voice.MicStream.describe())
         }
     }
 
