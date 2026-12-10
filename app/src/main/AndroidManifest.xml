@@ -71,6 +71,11 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <service
+            android:name=".voice.MicStreamService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
         <receiver android:name=".integrations.AlarmReceiver" android:exported="false" />
         <receiver android:name=".integrations.BootReceiver" android:exported="false">
             <intent-filter>
