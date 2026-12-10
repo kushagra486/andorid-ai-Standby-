@@ -6,6 +6,7 @@ import com.nova.ai.AiClient
 import com.nova.core.DataHub
 import com.nova.core.Family
 import com.nova.home.SmartDevice
+import com.nova.home.PiDeckLink
 import com.nova.home.SmartHome
 import com.nova.integrations.CalendarSource
 import com.nova.integrations.NovaNotificationService
@@ -77,6 +78,7 @@ object SettingsPages {
             nav("Music & Spotify", if (Spotify.signedIn) "Signed in" else "") { music(host) }
             nav("Notifications & calendar") { access(host) }
             nav("Smart home", "${SmartHome.devices().size} devices") { smartHome() }
+            nav("PiDeck (Raspberry Pi)", if (PiDeckLink.configured) "On" else "Off") { pideck() }
         }
         section("Pixel Pet") {
             choice("Animation", Intensity.entries.toList(), Prefs.intensity, { it.label }) { Prefs.intensity = it }
@@ -299,6 +301,8 @@ object SettingsPages {
                 }
             }
             if (ready) toggle("Listen for “Hey NØVA”", Prefs.wakeWordEnabled) { Prefs.wakeWordEnabled = it; host.wakeWordChanged() }
+            toggle("“Hey JARVIS” calls the Raspberry Pi", Prefs.jarvisWake) { Prefs.jarvisWake = it; if (Prefs.wakeWordEnabled) host.wakeWordChanged() }
+            toggle("Keep listening during a call", Prefs.callAutoListen) { Prefs.callAutoListen = it }
             choice("Sensitivity", listOf(1, 2, 3), Prefs.wakeSensitivity, { listOf("", "Strict (fewer false triggers)", "Balanced", "Loose (catches more)")[it] }) { Prefs.wakeSensitivity = it }
         }
         section("Benchmark") {
@@ -375,6 +379,42 @@ object SettingsPages {
         section {
             action("Send “toggle” now") { SmartHome.command(d, "toggle") { r -> screen.confirm(d.name, r.fold({ it }, { it.message ?: "Failed" }), "OK") {} } }
             action("Remove device", Look.c(ColorRole.WARNING)) { SmartHome.save(list.filterIndexed { i, _ -> i != index }); screen.pop() }
+        }
+    }
+
+    // ---- PiDeck --------------------------------------------------------------------------
+    fun pideck(): SettingsPage = SettingsPage("PiDeck") {
+        val urlProblem = Prefs.pideckUrl.takeIf { it.isNotBlank() }?.let { SmartHome.checkUrl(it) }
+        section(footer = "Shows this phone's status on your Raspberry Pi's PiDeck launcher, once a minute while NØVA is on screen. " +
+            "On the Pi open Phone, turn on “Accept updates from my phone”, then copy the address and key here. " +
+            "The Pi can only display what NØVA sends; it can't control the phone.") {
+            toggle("Send status to PiDeck", Prefs.pideckEnabled) { Prefs.pideckEnabled = it; PiDeckLink.restart() }
+            textField("Address", Prefs.pideckUrl, hint = "http://192.168.1.40:8766/phone/push") { Prefs.pideckUrl = it.trim(); PiDeckLink.restart() }
+            textField("Key", Prefs.pideckKey, secret = true) { Prefs.pideckKey = it.trim(); PiDeckLink.restart() }
+            textField("Name on the Pi", Prefs.pideckName, hint = android.os.Build.MODEL ?: "Phone") { Prefs.pideckName = it.trim() }
+            if (urlProblem != null) note("⚠ $urlProblem")
+        }
+        section("Privacy", footer = "Battery, Wi-Fi, music, weather, next event, timers, reminders and which apps have notifications are always sent. " +
+            "Notification titles and text are sent only if you turn this on.") {
+            toggle("Include notification text", Prefs.pideckShareNotifications) { Prefs.pideckShareNotifications = it }
+        }
+        section("Status") {
+            info("Last update", PiDeckLink.lastResult)
+            PiDeckLink.pi?.let { p ->
+                info("Pi", p.name.ifBlank { "Raspberry Pi" })
+                p.tempC?.let { info("Temperature", String.format("%.0f °C", it)) }
+                p.cpu?.let { info("CPU", String.format("%.0f%%", it)) }
+                p.memory?.let { info("Memory", String.format("%.0f%%", it)) }
+                p.disk?.let { info("Disk", String.format("%.0f%% full", it)) }
+            }
+            action("Send now") { PiDeckLink.send { r -> screen.confirm("PiDeck", r.fold({ "Sent. ${PiDeckLink.describePi()}" }, { it.message ?: "Failed" }), "OK") {} } }
+        }
+        section("Work desk & JARVIS", footer = "The Work desk page shows the Pi's live status and crash log, and calls JARVIS from this phone's microphone. " +
+            "RAM boost, storage clean-up and AI mode also need “Let the phone control this Pi” in PiDeck → Phone on the Pi; " +
+            "JARVIS still asks before anything risky, and clean-up only offers trash and caches.") {
+            info("Desk", PiDeckLink.dashboard?.let { (if (it.control) "Control on · " else "Status only · ") + PiDeckLink.describeDashboard(it) }
+                ?: PiDeckLink.dashboardError.ifBlank { "Not checked yet" })
+            action("Check now") { PiDeckLink.status { r -> screen.confirm("PiDeck", r.fold({ PiDeckLink.describeDashboard(it).replaceFirstChar { c -> c.uppercase() } + "." }, { it.message ?: "Failed" }), "OK") {} } }
         }
     }
 

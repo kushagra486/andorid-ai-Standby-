@@ -1,37 +1,62 @@
 // NØVA AI proxy — Cloudflare Worker.
-// The phone sends minimal text; the provider key stays here as a Worker secret.
-// Endpoints: GET /v1/health, POST /v1/chat. No prompt or reply content is logged.
-import { VERSION, SYSTEM_PROMPT, parseModelJson, safeEqual, shapeReply, validateRequest } from "./lib.js";
+// The phone sends minimal text; provider keys stay here as Worker secrets.
+// Endpoints: GET /v1/health, GET /v1/models, POST /v1/route, POST /v1/chat.
+// No prompt or reply content is logged.
+import {
+  VERSION, SYSTEM_PROMPT, PREFER, PROVIDER_NAMES, TASKS,
+  parseModelJson, planRoute, safeEqual, shapeReply, validateRequest,
+} from "./lib.js";
 
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 
 // OpenAI-compatible providers with free tiers. Model names change over time: override with
-// the GROQ_MODEL / OPENROUTER_MODEL / NVIDIA_MODEL vars in wrangler.jsonc.
+// the *_MODEL vars in wrangler.jsonc. `taskModels` picks a better model for one kind of question.
 const OPENAI_COMPAT = {
-  // Free-tier friendly models first; the configured GROQ_MODEL is always tried first.
-  groq: { key: "GROQ_API_KEY", url: "https://api.groq.com/openai/v1/chat/completions", modelVar: "GROQ_MODEL", model: "openai/gpt-oss-20b", fallbacks: ["llama-3.1-8b-instant"] },
-  openrouter: { key: "OPENROUTER_API_KEY", url: "https://openrouter.ai/api/v1/chat/completions", modelVar: "OPENROUTER_MODEL", model: "meta-llama/llama-3.3-70b-instruct:free" },
-  nvidia: { key: "NVIDIA_API_KEY", url: "https://integrate.api.nvidia.com/v1/chat/completions", modelVar: "NVIDIA_MODEL", model: "meta/llama-3.3-70b-instruct" },
+  groq: {
+    key: "GROQ_API_KEY", url: "https://api.groq.com/openai/v1/chat/completions",
+    modelVar: "GROQ_MODEL", model: "openai/gpt-oss-20b", fallbacks: ["llama-3.1-8b-instant"],
+  },
+  openrouter: {
+    key: "OPENROUTER_API_KEY", url: "https://openrouter.ai/api/v1/chat/completions",
+    modelVar: "OPENROUTER_MODEL", model: "meta-llama/llama-3.3-70b-instruct:free", fallbacks: ["openrouter/free"],
+    taskModels: { reasoning: "OPENROUTER_REASONING_MODEL" },
+  },
+  nvidia: {
+    key: "NVIDIA_API_KEY", url: "https://integrate.api.nvidia.com/v1/chat/completions",
+    modelVar: "NVIDIA_MODEL", model: "meta/llama-3.3-70b-instruct",
+    taskModels: { code: "NVIDIA_CODE_MODEL" },
+    taskDefaults: { code: "qwen/qwen2.5-coder-32b-instruct" },
+  },
 };
 
-/** Which provider answers: AI_PROVIDER var if set and usable, else the first key found, else Workers AI. */
-export function provider(env) {
-  const usable = (p) =>
-    (p === "gemini" && env.GEMINI_API_KEY) || (OPENAI_COMPAT[p] && env[OPENAI_COMPAT[p].key]) || (p === "workers-ai" && env.AI);
-  if (env.AI_PROVIDER && usable(env.AI_PROVIDER)) return env.AI_PROVIDER;
-  for (const p of ["groq", "openrouter", "nvidia", "gemini", "workers-ai"]) if (usable(p)) return p;
-  return "none";
+/** Whether a provider can be used with this Worker's secrets and bindings. */
+export function usable(env, p) {
+  return Boolean((p === "gemini" && env.GEMINI_API_KEY) || (OPENAI_COMPAT[p] && env[OPENAI_COMPAT[p].key]) || (p === "workers-ai" && env.AI));
 }
 
-async function askOpenAICompat(env, name, text, context) {
+/** For /v1/health: the provider a general question goes to first. */
+export function provider(env) {
+  const plan = planRoute("hello there, how are you doing today my good friend", (p) => usable(env, p), env.AI_PROVIDER);
+  return plan.order[0] || "none";
+}
+
+/** The models a provider tries for a task, best first. */
+export function modelsFor(env, name, task) {
+  if (name === "gemini") return [env.GEMINI_MODEL || "gemini-2.5-flash"];
+  if (name === "workers-ai") return [env.WORKERS_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct"];
+  const cfg = OPENAI_COMPAT[name];
+  const forTask = cfg.taskModels?.[task] ? (env[cfg.taskModels[task]] || cfg.taskDefaults?.[task]) : null;
+  return [...new Set([forTask, env[cfg.modelVar], cfg.model, ...(cfg.fallbacks || [])].filter(Boolean))];
+}
+
+async function askOpenAICompat(env, name, task, text, context) {
   const cfg = OPENAI_COMPAT[name];
   const headers = { "content-type": "application/json", authorization: `Bearer ${env[cfg.key]}` };
   if (name === "openrouter") { headers["HTTP-Referer"] = "https://github.com/nova-zenfone"; headers["X-Title"] = "NOVA"; }
-  // Try the configured model, then the built-in defaults: models get retired or moved off free tiers.
-  const models = [...new Set([env[cfg.modelVar], cfg.model, ...(cfg.fallbacks || [])].filter(Boolean))];
+  // The task's model, the configured one, then built-in defaults: models get retired or moved off free tiers.
   let last = null;
-  for (const model of models) {
+  for (const model of modelsFor(env, name, task)) {
     const body = {
       model,
       messages: [
@@ -44,21 +69,21 @@ async function askOpenAICompat(env, name, text, context) {
     // Reasoning models: keep thinking short so the answer fits, and don't return the reasoning.
     if (/gpt-oss/.test(model)) { body.reasoning_effort = "low"; body.include_reasoning = false; }
     const res = await fetch(cfg.url, { method: "POST", headers, body: JSON.stringify(body) });
-    if (res.status === 429) throw Object.assign(new Error("provider quota"), { status: 429, upstream: 429 });
+    if (res.status === 429) throw Object.assign(new Error("rate limit"), { status: 429, upstream: 429, model });
     if (res.status === 401 || res.status === 403) {
-      throw Object.assign(new Error("provider rejected key"), { status: 502, upstream: res.status });   // another model won't help
+      throw Object.assign(new Error("key rejected"), { status: 502, upstream: res.status, model });   // another model won't help
     }
-    if (!res.ok) { last = Object.assign(new Error(`provider ${res.status}`), { status: 502, upstream: res.status, model }); continue; }
+    if (!res.ok) { last = Object.assign(new Error(`HTTP ${res.status}`), { status: 502, upstream: res.status, model }); continue; }
     const data = await res.json();
     const content = data?.choices?.[0]?.message?.content || "";
-    if (content.trim()) return content;
+    if (content.trim()) return { raw: content, model };
     last = Object.assign(new Error("empty reply"), { status: 502, upstream: 200, model });
   }
   throw last || Object.assign(new Error("no model"), { status: 502 });
 }
 
 async function askGemini(env, text, context) {
-  const model = env.GEMINI_MODEL || "gemini-2.5-flash";
+  const model = modelsFor(env, "gemini")[0];
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const res = await fetch(url, {
     method: "POST",
@@ -69,14 +94,14 @@ async function askGemini(env, text, context) {
       generationConfig: { responseMimeType: "application/json", maxOutputTokens: 300, temperature: 0.6 },
     }),
   });
-  if (res.status === 429) throw Object.assign(new Error("provider quota"), { status: 429 });
-  if (!res.ok) throw Object.assign(new Error(`provider ${res.status}`), { status: 502 });
+  if (res.status === 429) throw Object.assign(new Error("rate limit"), { status: 429, upstream: 429, model });
+  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: 502, upstream: res.status, model });
   const data = await res.json();
-  return data?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "";
+  return { raw: data?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "", model };
 }
 
 async function askWorkersAI(env, text, context) {
-  const model = env.WORKERS_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct";
+  const model = modelsFor(env, "workers-ai")[0];
   const out = await env.AI.run(model, {
     messages: [
       { role: "system", content: SYSTEM_PROMPT },
@@ -84,13 +109,31 @@ async function askWorkersAI(env, text, context) {
     ],
     max_tokens: 300,
   });
-  return typeof out?.response === "string" ? out.response : JSON.stringify(out?.response ?? "");
+  return { raw: typeof out?.response === "string" ? out.response : JSON.stringify(out?.response ?? ""), model };
+}
+
+function ask(env, name, task, text, context) {
+  if (name === "gemini") return askGemini(env, text, context);
+  if (name === "workers-ai") return askWorkersAI(env, text, context);
+  return askOpenAICompat(env, name, task, text, context);
 }
 
 async function rateLimited(env, key) {
   if (!env.RATE_LIMITER) return false;           // binding optional (wrangler.jsonc)
   const { success } = await env.RATE_LIMITER.limit({ key });
   return !success;
+}
+
+/** Everything the phone's AI Router page lists. Names and models only, never keys. */
+export function modelList(env) {
+  return Object.keys(PROVIDER_NAMES).map((id) => ({
+    id, name: PROVIDER_NAMES[id], ready: usable(env, id),
+    model: modelsFor(env, id, "general")[0],
+    best_for: Object.entries(PREFER).filter(([, order]) => order[0] === id).map(([t]) => TASKS[t]),
+    task_models: OPENAI_COMPAT[id]?.taskModels
+      ? Object.fromEntries(Object.keys(OPENAI_COMPAT[id].taskModels).map((t) => [TASKS[t], modelsFor(env, id, t)[0]]))
+      : {},
+  }));
 }
 
 export default {
@@ -101,8 +144,9 @@ export default {
       return json({ ok: true, version: VERSION, provider: provider(env) });   // provider name only, never keys
     }
 
-    if (url.pathname !== "/v1/chat") return json({ error: "not found" }, 404);
-    if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+    const routes = { "/v1/chat": "POST", "/v1/route": "POST", "/v1/models": "GET" };
+    if (!routes[url.pathname]) return json({ error: "not found" }, 404);
+    if (request.method !== routes[url.pathname]) return json({ error: "method not allowed" }, 405);
 
     // Rate limit by client IP first, so tokens can't be brute-forced by rotating headers.
     const ip = request.headers.get("cf-connecting-ip") || "unknown";
@@ -112,6 +156,10 @@ export default {
     const auth = request.headers.get("authorization") || "";
     const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
     if (!env.NOVA_ACCESS_TOKEN || !safeEqual(token, env.NOVA_ACCESS_TOKEN)) return json({ error: "unauthorized" }, 401);
+
+    if (url.pathname === "/v1/models") {
+      return json({ version: VERSION, tasks: TASKS, providers: modelList(env) });
+    }
 
     // Then per installation.
     const install = (request.headers.get("x-nova-install") || ip).slice(0, 64);
@@ -123,26 +171,41 @@ export default {
     const req = validateRequest(body);
     if (typeof req === "string") return json({ error: req }, 400);
 
-    const p = provider(env);
-    if (p === "none") return json({ error: "no AI provider configured" }, 503);
-    const ask = (name) => name === "gemini" ? askGemini(env, req.text, req.context)
-      : name === "workers-ai" ? askWorkersAI(env, req.text, req.context)
-      : askOpenAICompat(env, name, req.text, req.context);
-    let raw;
-    try {
-      raw = await ask(p);
-    } catch (e) {
-      // No content is logged — only which provider failed and its HTTP status.
-      console.log(JSON.stringify({ event: "provider_error", provider: p, upstream: e.upstream || null, model: e.model || null }));
-      // Fall back to the built-in Workers AI so the user still gets an answer.
-      if (p !== "workers-ai" && env.AI) {
-        try { raw = await ask("workers-ai"); } catch { /* fall through */ }
-      }
-      if (raw === undefined) {
-        return json({ error: "provider error", provider: p, upstream_status: e.upstream || null }, e.status === 429 ? 429 : 502);
+    const plan = planRoute(req.text, (p) => usable(env, p), env.AI_PROVIDER);
+    const planned = plan.order.map((p) => ({ provider: p, name: PROVIDER_NAMES[p], model: modelsFor(env, p, plan.task)[0] }));
+    if (url.pathname === "/v1/route") {
+      // The plan only, no AI call: the phone shows "asking <model>" while /v1/chat runs.
+      return json({ task: plan.task, task_label: plan.task_label, why: plan.why, order: planned });
+    }
+    if (!plan.order.length) return json({ error: "no AI provider configured" }, 503);
+
+    const started = Date.now();
+    const skipped = [];
+    let answer = null;
+    let lastError = null;
+    for (const p of plan.order) {
+      try {
+        answer = { provider: p, ...(await ask(env, p, plan.task, req.text, req.context)) };
+        break;
+      } catch (e) {
+        lastError = e;
+        // No content is logged — only which provider failed and its HTTP status.
+        console.log(JSON.stringify({ event: "provider_error", provider: p, upstream: e.upstream || null, model: e.model || null }));
+        skipped.push({ provider: p, name: PROVIDER_NAMES[p], model: e.model || null, reason: e.message || "error" });
       }
     }
-    const parsed = parseModelJson(raw);
-    return json(shapeReply(parsed, parsed ? "" : raw));
+    if (!answer) {
+      return json({ error: "provider error", provider: plan.order[0], upstream_status: lastError?.upstream || null, skipped },
+        lastError?.status === 429 ? 429 : 502);
+    }
+    const parsed = parseModelJson(answer.raw);
+    return json({
+      ...shapeReply(parsed, parsed ? "" : answer.raw),
+      route: {
+        task: plan.task, task_label: plan.task_label, why: plan.why,
+        provider: answer.provider, name: PROVIDER_NAMES[answer.provider], model: answer.model,
+        ms: Date.now() - started, skipped,
+      },
+    });
   },
 };

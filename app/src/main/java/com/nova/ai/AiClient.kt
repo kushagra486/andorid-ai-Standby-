@@ -49,21 +49,56 @@ object AiClient {
         else Reply(text.ifBlank { "I can't do that." }, null, handledLocally = false) to ("Rejected action: " + v.exceptionOrNull()?.message)
     }
 
+    private fun headers() = mapOf(
+        "Authorization" to "Bearer ${Prefs.aiToken}",
+        "X-Nova-Install" to installId,
+        "Content-Type" to "application/json",
+    )
+
+    /**
+     * Ask the Worker. The question is logged in [AiRouter]: first the Worker's plan (which model
+     * it will ask, from POST /v1/route — no AI call), then the model that actually answered.
+     */
     fun chat(text: String, context: Map<String, String>, done: (Result<Pair<Reply, String?>>) -> Unit) {
         val url = baseUrl(Prefs.aiEndpoint) + "/v1/chat"
         val body = JSONObject().apply {
             put("text", text.take(500))
             put("context", JSONObject(context))
         }.toString()
+        val rid = AiRouter.begin(Callee.NOVA, text)
+        plan(text) { AiRouter.planned(rid, it) }
         Net.bg.execute {
+            var raw = ""
             val r = runCatching {
-                parse(Net.request("POST", url, body, mapOf(
-                    "Authorization" to "Bearer ${Prefs.aiToken}",
-                    "X-Nova-Install" to installId,
-                    "Content-Type" to "application/json",
-                ), timeoutMs = 20_000))
-            }.recoverCatching { e -> throw Exception(describe(e)) }
-            main.post { done(r) }
+                raw = Net.request("POST", url, body, headers(), timeoutMs = 20_000)
+                parse(raw)
+            }.recoverCatching { e ->
+                if (e is HttpException) raw = e.body
+                throw Exception(describe(e))
+            }
+            main.post {
+                AiRouter.answered(rid, AiRouter.parseWorkerRoute(raw), r.isSuccess, r.exceptionOrNull()?.message ?: "")
+                done(r)
+            }
+        }
+    }
+
+    /** Which model the Worker would pick for [text] (POST /v1/route). Null on any error. */
+    fun plan(text: String, done: (RouteEntry?) -> Unit) {
+        val body = JSONObject().put("text", text.take(500)).put("context", JSONObject()).toString()
+        Net.bg.execute {
+            val plan = runCatching { AiRouter.parsePlan(Net.request("POST", baseUrl(Prefs.aiEndpoint) + "/v1/route", body, headers(), timeoutMs = 6_000)) }.getOrNull()
+            main.post { done(plan) }
+        }
+    }
+
+    /** The Worker's model list (GET /v1/models), stored in [AiRouter]. */
+    fun models(done: ((Result<List<ModelInfo>>) -> Unit)? = null) {
+        if (!configured) { done?.invoke(Result.failure(Exception("Cloud AI is off"))); return }
+        Net.bg.execute {
+            val r = runCatching { AiRouter.parseWorkerModels(Net.get(baseUrl(Prefs.aiEndpoint) + "/v1/models", headers(), timeoutMs = 8_000)) }
+                .recoverCatching { throw Exception(describe(it)) }
+            main.post { r.onSuccess { AiRouter.setModels(Callee.NOVA, it) }; done?.invoke(r) }
         }
     }
 

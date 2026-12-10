@@ -121,6 +121,27 @@ class ScreenshotTest {
         shot(root, "60_assistant_confirm", 500)
         assistant.confirm(false)
 
+        // Work desk + AI router, with a linked Pi.
+        Prefs.pideckEnabled = true; Prefs.pideckUrl = "http://192.168.1.40:8766/phone/push"; Prefs.pideckKey = "k".repeat(32)
+        com.nova.home.PiDeckLink.dashboard = com.nova.home.PiDeckLink.parseDashboard(org.json.JSONObject("""{"cpu":23,"load":[0.6],
+            "memory":{"percent":64,"available_mb":1365,"swap_percent":12},"disk":{"percent":41,"free_gb":33.4},"temp_c":52,
+            "alerts":[],"control":true,"housekeeping":{"lines":["Everything looks healthy.","1.3 GB can be cleaned up safely."],"cleanable":"1.3 GB"},
+            "crashes":{"failed_services":[],"unhealthy_containers":[],"log_errors":0},"ai":{"mode":"auto","routing":"task"}}"""))
+        for (i in 0 until 30) { com.nova.home.PiDeckLink.cpuHistory.addLast(20f + 15f * kotlin.math.sin(i / 3.0).toFloat()); com.nova.home.PiDeckLink.memHistory.addLast(60f + i / 6f) }
+        val r = com.nova.ai.AiRouter
+        r.setModels(com.nova.ai.Callee.NOVA, r.parseWorkerModels("""{"providers":[{"id":"groq","name":"Groq","ready":true,"best_for":["Quick"]},
+            {"id":"nvidia","name":"NVIDIA NIM","ready":true,"best_for":["Code"]},{"id":"openrouter","name":"OpenRouter","ready":true,"best_for":["Reasoning"]},
+            {"id":"ai","name":"Workers AI","ready":true,"best_for":["General"]},{"id":"gemini","name":"Gemini","ready":false,"best_for":["Writing"]}]}"""))
+        r.setModels(com.nova.ai.Callee.JARVIS, r.parsePiModels(org.json.JSONArray("""[{"id":"groq","name":"Groq","ready":true,"best_for":["Quick"]},
+            {"id":"nvidia","name":"NVIDIA NIM","ready":true,"best_for":["Code"]},{"id":"cloudflare","name":"Cloudflare","ready":true},{"id":"local","name":"Local (Ollama)","ready":true,"best_for":["Fallback"]}]""")))
+        r.mergeJarvis(r.parsePiRoutes(org.json.JSONArray("""[{"id":3,"question":"How full is the disk?","task_label":"System","backend":"groq","model":"llama-3.3-70b-versatile","status":"answered","ms":900,"started":${System.currentTimeMillis() / 1000 - 60}}]""")))
+        val q = r.begin(com.nova.ai.Callee.NOVA, "Write a python function to parse dates")
+        r.planned(q, r.parsePlan("""{"task_label":"Code","order":[{"name":"NVIDIA NIM","model":"qwen/qwen2.5-coder-32b-instruct"}]}"""))
+        host.show(Family.DESK); host.page(Family.DESK).variation = 0; shot(root, "65_desk", 500)
+        host.page(Family.DESK).variation = 1; shot(root, "66_ai_router", 500); host.page(Family.DESK).variation = 0
+        host.show(Family.ASSISTANT); assistant.call(com.nova.ai.Callee.JARVIS); shot(root, "67_call_jarvis", 500); assistant.hangUp()
+        Prefs.pideckEnabled = false
+
         // Overlays.
         host.show(Family.PET)
         a.javaClass.getDeclaredMethod("showMenu").apply { isAccessible = true }.invoke(a)

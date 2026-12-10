@@ -15,6 +15,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import com.nova.MainActivity
+import com.nova.ai.Callee
 import com.nova.core.DataHub
 import com.nova.integrations.Net
 import com.nova.storage.Prefs
@@ -37,7 +38,8 @@ object WakeWord {
     const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
     private val main = Handler(Looper.getMainLooper())
 
-    var onWake: (() -> Unit)? = null
+    /** Called with who was called: "Hey NØVA" → [Callee.NOVA], "Hey JARVIS" → [Callee.JARVIS]. */
+    var onWake: ((Callee) -> Unit)? = null
     var status = "Off"
         internal set
     var detections = 0
@@ -50,14 +52,32 @@ object WakeWord {
     fun modelDir(context: Context) = File(context.filesDir, "vosk-model")
     fun modelReady(context: Context) = File(modelDir(context), "am").exists() || File(modelDir(context), "conf").exists()
 
+    /**
+     * Words the recogniser listens for (a tiny grammar keeps it fast and private). The small
+     * English model has no "jarvis", so sound-alikes it does know stand in for it ([normalise]);
+     * "jarvis" itself stays for larger models (Vosk skips words a model doesn't have).
+     */
+    const val GRAMMAR = "[\"hey nova\", \"nova\", \"hey jarvis\", \"jarvis\", \"hey jar vis\", \"jar vis\", \"hey travis\", \"travis\", \"[unk]\"]"
+
+    /** Map the sound-alikes back to "jarvis" (pure). */
+    fun normalise(text: String) = text.lowercase().replace("jar vis", "jarvis").replace("travis", "jarvis").replace(Regex("\\s+"), " ")
+
     /** Pure detection rule (unit-tested). Sensitivity 1 strict … 3 loose. */
-    fun isWake(resultJson: String, partial: Boolean, sensitivity: Int): Boolean {
-        val text = runCatching { JSONObject(resultJson).let { it.optString(if (partial) "partial" else "text") } }.getOrDefault("").lowercase()
-        if (text.isBlank()) return false
-        return when (sensitivity) {
-            1 -> !partial && text.contains("hey nova")
-            2 -> text.contains("hey nova") || (!partial && text.trim() == "nova")
-            else -> text.contains("nova")
+    fun isWake(resultJson: String, partial: Boolean, sensitivity: Int): Boolean = wakeTarget(resultJson, partial, sensitivity) != null
+
+    /** Which assistant was called, if any (pure, unit-tested). The same rule applies to both names. */
+    fun wakeTarget(resultJson: String, partial: Boolean, sensitivity: Int): Callee? {
+        val text = runCatching { JSONObject(resultJson).let { it.optString(if (partial) "partial" else "text") } }.getOrDefault("").let(::normalise)
+        if (text.isBlank()) return null
+        fun called(name: String) = when (sensitivity) {
+            1 -> !partial && text.contains("hey $name")
+            2 -> text.contains("hey $name") || (!partial && text.trim() == name)
+            else -> text.contains(name)
+        }
+        return when {
+            called("nova") -> Callee.NOVA
+            called("jarvis") -> Callee.JARVIS
+            else -> null
         }
     }
 
@@ -155,7 +175,7 @@ class WakeWordService : Service(), RecognitionListener {
         @Suppress("DEPRECATION")
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "nova_wake") else Notification.Builder(this)
         val n = b.setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("NØVA is listening for “Hey NØVA”")
+            .setContentTitle(if (Prefs.jarvisWake) "Listening for “Hey NØVA” and “Hey JARVIS”" else "NØVA is listening for “Hey NØVA”")
             .setContentText("Processed on this phone only. Tap to open.")
             .setOngoing(true).setContentIntent(open).build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(42, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(42, n)
@@ -164,7 +184,7 @@ class WakeWordService : Service(), RecognitionListener {
     private fun begin() {
         val m = model ?: return
         runCatching {
-            val rec = Recognizer(m, 16000f, "[\"hey nova\", \"nova\", \"[unk]\"]")
+            val rec = Recognizer(m, 16000f, WakeWord.GRAMMAR)
             speech = SpeechService(rec, 16000f).also { it.startListening(this) }
             WakeWord.status = "Listening for “Hey NØVA”"
             WakeWord.startedAt = SystemClock.elapsedRealtime()
@@ -179,11 +199,13 @@ class WakeWordService : Service(), RecognitionListener {
         if (json == null) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastWake < 3_000) return                       // cooldown
-        if (WakeWord.isWake(json, partial, Prefs.wakeSensitivity)) {
+        val who = WakeWord.wakeTarget(json, partial, Prefs.wakeSensitivity) ?: return
+        if (who == Callee.JARVIS && !Prefs.jarvisWake) return
+        run {
             lastWake = now
             WakeWord.detections++
             val cb = WakeWord.onWake
-            if (cb != null) cb() else startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("wake", true))
+            if (cb != null) cb(who) else startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("wake", who.name))
         }
     }
 

@@ -104,9 +104,24 @@ class Speaker(context: Context) {
         }
     }
 
-    fun speak(text: String) {
-        if (!ready || text.isBlank() || !Prefs.speakReplies) return
+    /** Called on the main thread when an utterance finishes (or can't be spoken). Used by calls. */
+    var onDone: (() -> Unit)? = null
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    init {
+        tts.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) { main.post { onDone?.invoke() } }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) { main.post { onDone?.invoke() } }
+        })
+    }
+
+    /** Speak [text]. Returns false when nothing will be spoken (TTS off or not ready). */
+    fun speak(text: String): Boolean {
+        if (!ready || text.isBlank() || !Prefs.speakReplies) return false
         tts.speak(text.take(300), TextToSpeech.QUEUE_FLUSH, null, "nova")
+        return true
     }
 
     fun stop() { runCatching { tts.stop() } }

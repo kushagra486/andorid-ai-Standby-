@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateAction, parseModelJson, shapeReply, validateRequest, safeEqual } from "../src/lib.js";
+import { validateAction, parseModelJson, shapeReply, validateRequest, safeEqual, classifyTask, planRoute } from "../src/lib.js";
 import worker from "../src/index.js";
 
 test("allowlisted actions pass and are normalised", () => {
@@ -61,7 +61,10 @@ test("chat requires the access token", async () => {
 test("chat returns validated reply via Workers AI", async () => {
   const r = await worker.fetch(chat({ authorization: "Bearer secret-token" }, { text: "set a 3 minute timer" }), env());
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { reply: "Timer started", action: { type: "SET_TIMER", args: { minutes: 3 } } });
+  const j = await r.json();
+  assert.deepEqual({ reply: j.reply, action: j.action }, { reply: "Timer started", action: { type: "SET_TIMER", args: { minutes: 3 } } });
+  assert.equal(j.route.provider, "workers-ai");
+  assert.equal(j.route.task, "command");
 });
 
 test("rate limiting and bad input", async () => {
@@ -80,7 +83,7 @@ test("provider selection prefers keys, honours AI_PROVIDER, falls back to Worker
   const { provider } = await import("../src/index.js");
   assert.equal(provider({ AI: {} }), "workers-ai");
   assert.equal(provider({ AI: {}, GROQ_API_KEY: "g" }), "groq");
-  assert.equal(provider({ AI: {}, OPENROUTER_API_KEY: "o", NVIDIA_API_KEY: "n" }), "openrouter");
+  assert.equal(provider({ AI: {}, OPENROUTER_API_KEY: "o", NVIDIA_API_KEY: "n" }), "nvidia");
   assert.equal(provider({ AI: {}, GROQ_API_KEY: "g", AI_PROVIDER: "workers-ai" }), "workers-ai");
   assert.equal(provider({ AI: {}, AI_PROVIDER: "nvidia" }), "workers-ai");      // forced provider without key is ignored
   assert.equal(provider({}), "none");
@@ -96,7 +99,9 @@ test("OpenAI-compatible providers (Groq) are called with the key and validated",
   try {
     const r = await worker.fetch(chat({ authorization: "Bearer secret-token" }, { text: "hello" }), env({ GROQ_API_KEY: "gk" }));
     assert.equal(r.status, 200);
-    assert.deepEqual(await r.json(), { reply: "Hi!", action: null });
+    const j = await r.json();
+    assert.deepEqual({ reply: j.reply, action: j.action }, { reply: "Hi!", action: null });
+    assert.equal(j.route.model, "openai/gpt-oss-20b");
     assert.match(seen.url, /api\.groq\.com/);
     assert.equal(seen.auth, "Bearer gk");
     assert.equal(seen.body.model, "openai/gpt-oss-20b");
@@ -123,20 +128,94 @@ test("Groq model failure falls back to the next model, then to Workers AI", asyn
   };
   try {
     const r = await worker.fetch(chat({ authorization: "Bearer secret-token" }, { text: "hi" }), env({ GROQ_API_KEY: "gk" }));
-    assert.deepEqual(await r.json(), { reply: "From 8b", action: null });
+    const j = await r.json();
+    assert.deepEqual({ reply: j.reply, action: j.action }, { reply: "From 8b", action: null });
+    assert.equal(j.route.model, "llama-3.1-8b-instant");
     assert.deepEqual(tried, ["openai/gpt-oss-20b", "llama-3.1-8b-instant"]);
 
     // Every Groq model failing → the built-in Workers AI answers instead of an error.
     globalThis.fetch = async () => new Response("{}", { status: 500 });
     const r2 = await worker.fetch(chat({ authorization: "Bearer secret-token" }, { text: "hi" }), env({ GROQ_API_KEY: "gk" }));
     assert.equal(r2.status, 200);
-    assert.equal((await r2.json()).reply, "Timer started");
+    const j2 = await r2.json();
+    assert.equal(j2.reply, "Timer started");
+    assert.equal(j2.route.provider, "workers-ai");
+    assert.equal(j2.route.skipped[0].provider, "groq");
 
     // A rejected key is reported with the upstream status when there is no fallback.
     globalThis.fetch = async () => new Response("{}", { status: 401 });
     const noAi = env({ GROQ_API_KEY: "bad" }); delete noAi.AI;
     const r3 = await worker.fetch(chat({ authorization: "Bearer secret-token" }, { text: "hi" }), noAi);
     assert.equal(r3.status, 502);
-    assert.deepEqual(await r3.json(), { error: "provider error", provider: "groq", upstream_status: 401 });
+    const j3 = await r3.json();
+    assert.equal(j3.upstream_status, 401);
+    assert.equal(j3.skipped[0].reason, "key rejected");
   } finally { globalThis.fetch = realFetch; }
+});
+
+
+test("questions are classified into tasks", () => {
+  assert.equal(classifyTask("set a timer for 5 minutes").task, "command");
+  assert.equal(classifyTask("write a python function that reverses a list").task, "code");
+  assert.equal(classifyTask("explain why my plants keep dying even with regular watering").task, "reasoning");
+  assert.equal(classifyTask("draft a polite email to my teacher asking for an extension please").task, "writing");
+  assert.equal(classifyTask("capital of japan?").task, "quick");
+  assert.equal(classifyTask("tell me something interesting about octopuses and their many arms").task, "general");
+});
+
+test("route plan orders providers for the task and skips missing keys", () => {
+  const have = (...ps) => (p) => ps.includes(p);
+  assert.deepEqual(planRoute("fix this kotlin bug", have("groq", "nvidia", "workers-ai")).order, ["nvidia", "groq", "workers-ai"]);
+  assert.deepEqual(planRoute("what time is it in tokyo", have("groq", "nvidia", "workers-ai")).order, ["groq", "workers-ai", "nvidia"]);
+  assert.deepEqual(planRoute("fix this kotlin bug", have("groq", "nvidia"), "groq").order, ["groq", "nvidia"]);
+});
+
+const authed = (path, method = "GET", body) => new Request(`https://nova.test${path}`, {
+  method, headers: { authorization: "Bearer secret-token", "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
+});
+
+test("code questions go to NVIDIA NIM's coder model and the route says so", async () => {
+  const realFetch = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url, model: JSON.parse(init.body).model });
+    return new Response(JSON.stringify({ choices: [{ message: { content: '{"reply":"Use reversed()","action":null}' } }] }), { status: 200 });
+  };
+  try {
+    const e = env({ GROQ_API_KEY: "g", NVIDIA_API_KEY: "n" });
+    const plan = await (await worker.fetch(authed("/v1/route", "POST", { text: "write a python function to reverse a list" }), e)).json();
+    assert.equal(plan.task, "code");
+    assert.deepEqual(plan.order.map((o) => o.provider), ["nvidia", "groq", "workers-ai"]);
+    assert.equal(plan.order[0].model, "qwen/qwen2.5-coder-32b-instruct");
+    assert.equal(seen.length, 0);                       // planning never calls a model
+
+    const j = await (await worker.fetch(authed("/v1/chat", "POST", { text: "write a python function to reverse a list" }), e)).json();
+    assert.match(seen[0].url, /integrate\.api\.nvidia\.com/);
+    assert.equal(j.route.provider, "nvidia");
+    assert.equal(j.route.model, "qwen/qwen2.5-coder-32b-instruct");
+    assert.equal(j.route.task_label, "Code");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("a rate-limited provider is skipped and the next one answers", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => /groq/.test(url)
+    ? new Response("{}", { status: 429 })
+    : new Response(JSON.stringify({ choices: [{ message: { content: '{"reply":"From NIM","action":null}' } }] }), { status: 200 });
+  try {
+    const e = env({ GROQ_API_KEY: "g", NVIDIA_API_KEY: "n" }); delete e.AI;
+    const j = await (await worker.fetch(authed("/v1/chat", "POST", { text: "hello" }), e)).json();
+    assert.equal(j.reply, "From NIM");
+    assert.equal(j.route.skipped[0].reason, "rate limit");
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("model list needs the token and shows no keys", async () => {
+  assert.equal((await worker.fetch(new Request("https://nova.test/v1/models"), env())).status, 401);
+  const j = await (await worker.fetch(authed("/v1/models"), env({ NVIDIA_API_KEY: "nvapi-secret" }))).json();
+  const nim = j.providers.find((p) => p.id === "nvidia");
+  assert.ok(nim.ready && nim.best_for.includes("Code"));
+  assert.equal(nim.task_models.Code, "qwen/qwen2.5-coder-32b-instruct");
+  assert.ok(!JSON.stringify(j).includes("nvapi-secret"));
+  assert.equal(j.providers.find((p) => p.id === "groq").ready, false);
 });

@@ -99,6 +99,16 @@ object Prefs {
     // ---- Smart home ----------------------------------------------------------------------
     var smartDevices by string("smartDevices", "[]")
 
+    // ---- PiDeck (Raspberry Pi launcher) ------------------------------------------------
+    var pideckEnabled by bool("pideckEnabled", false)
+    var pideckUrl by string("pideckUrl", "")
+    var pideckKey by string("pideckKey", "")
+    var pideckName by string("pideckName", "")
+    var pideckShareNotifications by bool("pideckNotifs", false)
+    var jarvisWake by bool("jarvisWake", true)            // "Hey JARVIS" calls the Pi (needs PiDeck)
+    var deskLive by bool("deskLive", true)                // Desk refreshes the Pi every 5 s while on screen
+    var callAutoListen by bool("callAutoListen", true)    // in a call, listen again after each answer
+
     // ---- Diagnostics ---------------------------------------------------------------------
     var lastCrash by string("lastCrash", "")
 
